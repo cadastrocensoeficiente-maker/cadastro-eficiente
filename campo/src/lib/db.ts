@@ -60,7 +60,8 @@ export interface CensoLocal {
   editadoLocal?: boolean
 }
 
-export interface AreaLocal { id: string; contractId: string; nome: string; cor: string; geojson: unknown }
+/** geral = limite do município (IBGE) ou limite geral do contrato; os demais são limites do cadastrador */
+export interface AreaLocal { id: string; contractId: string; nome: string; cor: string; geojson: unknown; geral?: boolean }
 export interface CamadaLocal { id: string; contractId: string; tipo: 'transformador' | 'medidor' | 'outro'; nome: string; cor: string }
 export interface ItemCamadaLocal { chave?: number; contractId: string; camadaId: string; rotulo: string | null; latitude: number; longitude: number; dados: Record<string, string> }
 /** Imagem de satélite guardada para usar sem internet. */

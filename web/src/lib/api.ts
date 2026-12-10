@@ -18,7 +18,7 @@ export async function getContract(id: string) {
 export async function saveContract(c: Partial<Contract> & { nome: string }) {
   const payload = {
     nome: c.nome, municipio: c.municipio, uf: c.uf, epsg: c.epsg, id_digitos: c.id_digitos, ativo: c.ativo,
-    modo: c.modo, meta_urbana: c.meta_urbana, meta_rural: c.meta_rural,
+    modo: c.modo, meta_urbana: c.meta_urbana, meta_rural: c.meta_rural, municipio_ibge: c.municipio_ibge,
   }
   if (c.id) return unwrap(await supabase.from('contracts').update(payload).eq('id', c.id).select().single()) as Contract
   return unwrap(await supabase.from('contracts').insert(payload).select().single()) as Contract

@@ -250,3 +250,4 @@ input:disabled, select:disabled { background: var(--sup2); color: var(--tinta2);
 .progresso-barra > div { height: 100%; background: var(--ok); }
 .leg-filtro input { width: 20px; height: 20px; min-height: 0; margin: 0; }
 .leg-filtro { flex-direction: row !important; justify-content: flex-start; }
+.mapa-legenda i.geral { border-radius: 0; height: 0; width: 16px; border: 0; border-top: 3px dashed #facc15; }

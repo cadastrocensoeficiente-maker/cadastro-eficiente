@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useState, type FormEvent } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { listContracts, listDeletedContracts, restoreContract, saveContract, type ContratoExcluido } from '../lib/api'
 import { msgErro } from '../lib/supabase'
+import { aplicarLimiteIbge, municipiosDaUf, type MunicipioIbge } from '../lib/ibge'
 import { useAuth } from '../lib/auth'
 import type { Contract, ModoContrato } from '../lib/types'
 import Icone from '../components/Icone'
@@ -150,18 +151,59 @@ export function ContratoForm({ contrato, onFechar, onSalvo }: { contrato?: Contr
   const [metaR, setMetaR] = useState<string>(contrato?.meta_rural ? String(contrato.meta_rural) : '')
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
+  const [etapa, setEtapa] = useState('')
+  // municípios oficiais do IBGE da UF escolhida
+  const [municipios, setMunicipios] = useState<MunicipioIbge[]>([])
+  const [carregandoMun, setCarregandoMun] = useState(false)
+  const [codigoIbge, setCodigoIbge] = useState<string | null>(contrato?.municipio_ibge ?? null)
+  const [buscarLimite, setBuscarLimite] = useState(!contrato)
+
+  useEffect(() => {
+    if (!/^[A-Z]{2}$/.test(uf)) { setMunicipios([]); return }
+    let vivo = true
+    setCarregandoMun(true)
+    municipiosDaUf(uf)
+      .then((l) => { if (vivo) setMunicipios(l) })
+      .catch(() => { if (vivo) setMunicipios([]) })
+      .finally(() => { if (vivo) setCarregandoMun(false) })
+    return () => { vivo = false }
+  }, [uf])
+
+  // ao digitar/escolher o município, guarda o código IBGE correspondente
+  useEffect(() => {
+    if (!municipios.length) return
+    const sem = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim()
+    const achado = municipios.find((m) => sem(m.nome) === sem(municipio))
+    const novo = achado?.id ?? null
+    if (novo !== codigoIbge) {
+      setCodigoIbge(novo)
+      if (novo && novo !== contrato?.municipio_ibge) setBuscarLimite(true)
+    }
+  }, [municipio, municipios])
 
   async function salvar(e: FormEvent) {
     e.preventDefault()
-        setSalvando(true)
+    setSalvando(true)
     setErro('')
+    setEtapa('Salvando contrato…')
     try {
-      onSalvo(await saveContract({ id: contrato?.id, nome: nome.trim().toUpperCase(), municipio, uf, epsg, id_digitos: digitos, ativo, modo,
-        meta_urbana: Number(metaU) > 0 ? Math.round(Number(metaU)) : null, meta_rural: Number(metaR) > 0 ? Math.round(Number(metaR)) : null }))
+      const salvo = await saveContract({ id: contrato?.id, nome: nome.trim().toUpperCase(), municipio, uf, epsg, id_digitos: digitos, ativo, modo,
+        meta_urbana: Number(metaU) > 0 ? Math.round(Number(metaU)) : null, meta_rural: Number(metaR) > 0 ? Math.round(Number(metaR)) : null,
+        municipio_ibge: codigoIbge })
+      if (codigoIbge && buscarLimite) {
+        setEtapa('Buscando o limite do município no IBGE…')
+        try {
+          await aplicarLimiteIbge(salvo.id, codigoIbge)
+        } catch (err) {
+          alert(`Contrato salvo, mas o limite do IBGE não foi carregado agora (${msgErro(err)}). Use "Atualizar do IBGE" na aba Mapa.`)
+        }
+      }
+      onSalvo(salvo)
     } catch (err) {
       setErro(msgErro(err))
     } finally {
       setSalvando(false)
+      setEtapa('')
     }
   }
 
@@ -174,8 +216,15 @@ export function ContratoForm({ contrato, onFechar, onSalvo }: { contrato?: Contr
           <input value={nome} onChange={(e) => setNome(e.target.value)} required placeholder="AQUIRAZ" />
         </label>
         <label>
-          Município
-          <input value={municipio} onChange={(e) => setMunicipio(e.target.value)} />
+          Município {carregandoMun && <small className="nota">carregando lista do IBGE…</small>}
+          <input value={municipio} list="municipios-ibge" onChange={(e) => setMunicipio(e.target.value)}
+            placeholder={municipios.length ? 'Digite e escolha da lista do IBGE' : ''} autoComplete="off" />
+          <datalist id="municipios-ibge">
+            {municipios.map((m) => <option key={m.id} value={m.nome} />)}
+          </datalist>
+          {codigoIbge
+            ? <small className="nota ok-txt">✓ Município do IBGE · código {codigoIbge}</small>
+            : municipio && municipios.length ? <small className="nota aviso-txt">Escolha o nome exatamente como na lista do IBGE para carregar o limite.</small> : null}
         </label>
         <label className="estreito">
           UF
@@ -236,6 +285,13 @@ export function ContratoForm({ contrato, onFechar, onSalvo }: { contrato?: Contr
           <input type="checkbox" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} /> Contrato ativo
         </label>
       )}
+      {codigoIbge && (
+        <label className="check">
+          <input type="checkbox" checked={buscarLimite} onChange={(e) => setBuscarLimite(e.target.checked)} />
+          {contrato ? 'Atualizar o limite geral com a malha mais recente do IBGE ao salvar' : 'Adicionar o limite do município (malha mais recente do IBGE) ao mapa do contrato'}
+        </label>
+      )}
+      {etapa && <p className="nota">{etapa}</p>}
       {erro && <div className="alerta erro">{erro}</div>}
       <div className="acoes">
         <button type="button" className="btn" onClick={onFechar}>

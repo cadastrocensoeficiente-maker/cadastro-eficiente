@@ -95,11 +95,14 @@ async function paginado<T>(fn: string, args: Record<string, unknown>): Promise<T
  * (ponto do censo já editado aqui) são mantidas.
  */
 export async function baixarMapa(contractId: string) {
-  const [censo, areas, camadas, itens] = await Promise.all([
+  const [censo, areas, camadas, itens, limite] = await Promise.all([
     paginado<{ id: string; ref_id: string | null; dados: Record<string, string>; latitude: number | null; longitude: number | null; editado: boolean }>('campo_meu_censo', { p_contract: contractId }),
     paginado<{ id: string; nome: string; cor: string; geojson: unknown }>('campo_minhas_areas', { p_contract: contractId }),
     paginado<{ id: string; tipo: CamadaLocal['tipo']; nome: string; cor: string }>('campo_camadas', { p_contract: contractId }),
     paginado<{ camada_id: string; rotulo: string | null; latitude: number; longitude: number; dados: Record<string, string> }>('mapa_camada_itens_do_contrato', { p_contract: contractId }),
+    // limite geral do contrato (município do IBGE); banco antigo sem essa função: segue sem ele
+    supabase.rpc('campo_limite_contrato', { p_contract: contractId })
+      .then((r) => (r.error ? [] : ((r.data ?? []) as { geojson: unknown; fonte: string | null }[]))),
   ])
   // pontos do censo editados aqui e ainda no celular continuam cinza
   const locais = new Set(
@@ -110,6 +113,9 @@ export async function baixarMapa(contractId: string) {
     editado: !!c.editado, editadoLocal: locais.has(c.id),
   }))
   const linhasAreas: AreaLocal[] = areas.map((a) => ({ ...a, contractId }))
+  if (limite[0]?.geojson) {
+    linhasAreas.push({ id: `geral:${contractId}`, contractId, nome: limite[0].fonte ?? 'Limite do município', cor: '#facc15', geojson: limite[0].geojson, geral: true })
+  }
   const linhasCamadas: CamadaLocal[] = camadas.map((c) => ({ ...c, contractId }))
   const linhasItens: ItemCamadaLocal[] = itens.map((i) => ({ contractId, camadaId: i.camada_id, rotulo: i.rotulo, latitude: i.latitude, longitude: i.longitude, dados: i.dados ?? {} }))
   await db.transaction('rw', [db.censo, db.areas, db.camadas, db.camadaItens], async () => {

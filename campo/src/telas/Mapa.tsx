@@ -130,7 +130,10 @@ export default function Mapa({ usuario, contractId, irPara }: { usuario: Usuario
     if (!gg || !areas) return
     gg.areas.clearLayers()
     for (const a of areas) {
-      L.geoJSON(a.geojson as GeoJSON.GeoJsonObject, { style: { color: a.cor, weight: 4, fillOpacity: 0.06 }, interactive: false }).addTo(gg.areas)
+      L.geoJSON(a.geojson as GeoJSON.GeoJsonObject, {
+        style: a.geral ? { color: a.cor, weight: 3, dashArray: '8 6', fill: false } : { color: a.cor, weight: 4, fillOpacity: 0.06 },
+        interactive: false,
+      }).addTo(gg.areas)
     }
   }, [areas])
 
@@ -153,12 +156,17 @@ export default function Mapa({ usuario, contractId, irPara }: { usuario: Usuario
   // enquadra a área de trabalho na primeira abertura
   const limitesTrabalho = useMemo(() => {
     const pts: [number, number][] = []
-    for (const a of areas ?? []) {
+    for (const a of (areas ?? []).filter((x) => !x.geral)) {
       const b = L.geoJSON(a.geojson as GeoJSON.GeoJsonObject).getBounds()
       if (b.isValid()) pts.push([b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()])
     }
     if (!pts.length) for (const c of censo ?? []) if (c.latitude !== null && c.longitude !== null) pts.push([c.latitude, c.longitude])
     if (!pts.length) for (const p of meus ?? []) if (p.latitude !== null && p.longitude !== null) pts.push([p.latitude, p.longitude])
+    // sem limite do cadastrador nem pontos: usa o limite do município
+    if (!pts.length) for (const a of (areas ?? []).filter((x) => x.geral)) {
+      const b = L.geoJSON(a.geojson as GeoJSON.GeoJsonObject).getBounds()
+      if (b.isValid()) pts.push([b.getSouth(), b.getWest()], [b.getNorth(), b.getEast()])
+    }
     return pts.length ? L.latLngBounds(pts) : null
   }, [areas, censo, meus])
 
@@ -251,6 +259,7 @@ export default function Mapa({ usuario, contractId, irPara }: { usuario: Usuario
               {comCenso && <li><i style={{ background: COR_EDITADO }} />já editado</li>}
               <li><i className="novo" />ponto novo (no celular)</li>
               <li><i className="eu" />você</li>
+              {areas?.some((a) => a.geral) && <li><i className="geral" />limite do município</li>}
               {camadas?.map((c) => <li key={c.id}><span className="leg-icone" dangerouslySetInnerHTML={{ __html: forma(c.tipo, c.cor) }} />{c.nome}</li>)}
             </ul>
             <p className="pequeno">
@@ -274,7 +283,7 @@ export default function Mapa({ usuario, contractId, irPara }: { usuario: Usuario
             <h3>Mapa offline</h3>
             {offline.fase === 'plano' && (
               <>
-                <p>Baixa as imagens de satélite {areas?.length ? 'dos seus limites' : 'da área que aparece na tela'} para usar sem internet.</p>
+                <p>Baixa as imagens de satélite {areas?.some((a) => !a.geral) ? 'dos seus limites' : limitesTrabalho ? 'da sua área de trabalho' : 'da área que aparece na tela'} para usar sem internet.</p>
                 <p className="pequeno">{offline.total.toLocaleString('pt-BR')} imagens · cerca de {offline.mb} MB · aproximação até o nível {offline.zMax}. Use Wi-Fi se puder.</p>
                 <button className="btn primario grande" onClick={baixar}>Baixar agora</button>
                 {!!guardadas && <button className="btn" onClick={async () => { if (confirm('Apagar todas as imagens guardadas? (os pontos não são afetados)')) { await limparImagens(); setOffline(null) } }}>Apagar imagens guardadas ({guardadas.toLocaleString('pt-BR')})</button>}
