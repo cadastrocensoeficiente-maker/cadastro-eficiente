@@ -3,7 +3,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { listContracts, listDeletedContracts, restoreContract, saveContract, type ContratoExcluido } from '../lib/api'
 import { msgErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import type { Contract } from '../lib/types'
+import type { Contract, ModoContrato } from '../lib/types'
 import Icone from '../components/Icone'
 
 const Dashboard = lazy(() => import('../components/Dashboard'))
@@ -145,6 +145,9 @@ export function ContratoForm({ contrato, onFechar, onSalvo }: { contrato?: Contr
   const [epsg, setEpsg] = useState(contrato?.epsg ?? 31984)
   const [digitos, setDigitos] = useState(contrato?.id_digitos ?? 6)
   const [ativo, setAtivo] = useState(contrato?.ativo ?? true)
+  const [modo, setModo] = useState<ModoContrato>(contrato?.modo ?? 'zero')
+  const [metaU, setMetaU] = useState<string>(contrato?.meta_urbana ? String(contrato.meta_urbana) : '')
+  const [metaR, setMetaR] = useState<string>(contrato?.meta_rural ? String(contrato.meta_rural) : '')
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
 
@@ -153,7 +156,8 @@ export function ContratoForm({ contrato, onFechar, onSalvo }: { contrato?: Contr
         setSalvando(true)
     setErro('')
     try {
-      onSalvo(await saveContract({ id: contrato?.id, nome: nome.trim().toUpperCase(), municipio, uf, epsg, id_digitos: digitos, ativo }))
+      onSalvo(await saveContract({ id: contrato?.id, nome: nome.trim().toUpperCase(), municipio, uf, epsg, id_digitos: digitos, ativo, modo,
+        meta_urbana: Number(metaU) > 0 ? Math.round(Number(metaU)) : null, meta_rural: Number(metaR) > 0 ? Math.round(Number(metaR)) : null }))
     } catch (err) {
       setErro(msgErro(err))
     } finally {
@@ -176,6 +180,27 @@ export function ContratoForm({ contrato, onFechar, onSalvo }: { contrato?: Contr
         <label className="estreito">
           UF
           <input value={uf} maxLength={2} onChange={(e) => setUf(e.target.value.toUpperCase())} />
+        </label>
+      </div>
+      <fieldset className="escolha-modo">
+        <legend>Como será o cadastro deste contrato?</legend>
+        <label className={modo === 'censo_anterior' ? 'opcao-modo ativa' : 'opcao-modo'}>
+          <input type="radio" name="modo" checked={modo === 'censo_anterior'} onChange={() => setModo('censo_anterior')} />
+          <span><b>Com censo anterior</b><small>Você sobe o censo antigo na aba Mapa; os cadastradores abrem cada ponto no mapa, conferem, editam e salvam. Pontos novos também podem ser incluídos.</small></span>
+        </label>
+        <label className={modo === 'zero' ? 'opcao-modo ativa' : 'opcao-modo'}>
+          <input type="radio" name="modo" checked={modo === 'zero'} onChange={() => setModo('zero')} />
+          <span><b>Do zero</b><small>Cadastro normal: cada ponto é preenchido do início em campo.</small></span>
+        </label>
+      </fieldset>
+      <div className="linha-campos">
+        <label className="estreito">
+          Meta diária — urbana (pontos/dia)
+          <input type="number" min={1} value={metaU} onChange={(e) => setMetaU(e.target.value)} placeholder="ex.: 80" />
+        </label>
+        <label className="estreito">
+          Meta diária — rural (pontos/dia)
+          <input type="number" min={1} value={metaR} onChange={(e) => setMetaR(e.target.value)} placeholder="ex.: 40" />
         </label>
       </div>
       <div className="linha-campos">

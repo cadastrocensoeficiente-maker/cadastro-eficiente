@@ -11,8 +11,9 @@ import { ContratoForm } from './Contratos'
 import Icone from '../components/Icone'
 
 const Importar = lazy(() => import('../components/Importar'))
+const MapaContrato = lazy(() => import('../components/MapaContrato'))
 
-type Aba = 'pontos' | 'colunas' | 'equipe' | 'importar' | 'dados'
+type Aba = 'pontos' | 'mapa' | 'colunas' | 'equipe' | 'importar' | 'dados'
 
 export default function Contrato() {
   const { contractId } = useParams()
@@ -42,6 +43,7 @@ export default function Contrato() {
 
   const abas: { id: Aba; nome: string; admin?: boolean }[] = [
     { id: 'pontos', nome: 'Pontos' },
+    { id: 'mapa', nome: 'Mapa' },
     { id: 'colunas', nome: 'Colunas' },
     { id: 'equipe', nome: 'Equipe', admin: true },
     { id: 'importar', nome: 'Importar Excel', admin: true },
@@ -58,6 +60,7 @@ export default function Contrato() {
           <h1>{contrato.nome}</h1>
           <p className="sub">
             {[contrato.municipio, contrato.uf].filter(Boolean).join(' / ')}
+            <span className={`etiqueta-modo ${contrato.modo}`}>{contrato.modo === 'censo_anterior' ? 'Com censo anterior' : 'Cadastro do zero'}</span>
           </p>
         </div>
       </div>
@@ -79,6 +82,11 @@ export default function Contrato() {
       </div>
 
       {aba === 'pontos' && <TabelaPontos contrato={contrato} layout={layout} />}
+      {aba === 'mapa' && (
+        <Suspense fallback={<div className="carregando">Carregando mapa…</div>}>
+          <MapaContrato contrato={contrato} layout={layout} onContratoMudou={(c) => setContrato(c)} />
+        </Suspense>
+      )}
       {aba === 'colunas' && <Colunas contrato={contrato} onMudou={recarregar} />}
       {aba === 'equipe' && isAdmin && <Equipe contrato={contrato} />}
       {aba === 'importar' && isAdmin && (

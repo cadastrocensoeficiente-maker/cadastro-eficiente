@@ -1,7 +1,7 @@
 // Sincronização do app de campo.
 // - Automática: baixa contratos e colunas.
 // - Botão SINCRONIZAR (enviarTudo): envia pontos e fotos e tira do celular o que foi enviado.
-import { db, type ColunaCampo, type ContratoLocal, type FotoLocal, type PontoLocal } from './db'
+import { db, type AreaLocal, type CamadaLocal, type CensoLocal, type ColunaCampo, type ContratoLocal, type FotoLocal, type ItemCamadaLocal, type PontoLocal } from './db'
 import { supabase, msgErro } from './supabase'
 import { API_BASE } from './config'
 
@@ -73,12 +73,67 @@ async function manterTelaLigada(): Promise<() => void> {
   }
 }
 
+/** Lê uma RPC com muitas linhas em páginas de 1000. */
+async function paginado<T>(fn: string, args: Record<string, unknown>): Promise<T[]> {
+  const todas: T[] = []
+  for (let from = 0; ; from += 1000) {
+    const r = await comRepeticao(async () => {
+      const x = await supabase.rpc(fn, args).range(from, from + 999)
+      if (x.error) throw x.error
+      return (x.data ?? []) as T[]
+    })
+    todas.push(...r)
+    if (r.length < 1000) break
+  }
+  return todas
+}
+
+/**
+ * Baixa o mapa do contrato: pontos do censo anterior despachados para mim,
+ * meus limites e as camadas (transformadores/medidores). Guarda no aparelho
+ * para usar sem internet. Marcações feitas no celular e ainda não enviadas
+ * (ponto do censo já editado aqui) são mantidas.
+ */
+export async function baixarMapa(contractId: string) {
+  const [censo, areas, camadas, itens] = await Promise.all([
+    paginado<{ id: string; ref_id: string | null; dados: Record<string, string>; latitude: number | null; longitude: number | null; editado: boolean }>('campo_meu_censo', { p_contract: contractId }),
+    paginado<{ id: string; nome: string; cor: string; geojson: unknown }>('campo_minhas_areas', { p_contract: contractId }),
+    paginado<{ id: string; tipo: CamadaLocal['tipo']; nome: string; cor: string }>('campo_camadas', { p_contract: contractId }),
+    paginado<{ camada_id: string; rotulo: string | null; latitude: number; longitude: number; dados: Record<string, string> }>('mapa_camada_itens_do_contrato', { p_contract: contractId }),
+  ])
+  // pontos do censo editados aqui e ainda no celular continuam cinza
+  const locais = new Set(
+    (await db.pontos.where('contractId').equals(contractId).toArray()).map((p) => p.censoId).filter(Boolean) as string[],
+  )
+  const linhasCenso: CensoLocal[] = censo.map((c) => ({
+    id: c.id, contractId, refId: c.ref_id, dados: c.dados ?? {}, latitude: c.latitude, longitude: c.longitude,
+    editado: !!c.editado, editadoLocal: locais.has(c.id),
+  }))
+  const linhasAreas: AreaLocal[] = areas.map((a) => ({ ...a, contractId }))
+  const linhasCamadas: CamadaLocal[] = camadas.map((c) => ({ ...c, contractId }))
+  const linhasItens: ItemCamadaLocal[] = itens.map((i) => ({ contractId, camadaId: i.camada_id, rotulo: i.rotulo, latitude: i.latitude, longitude: i.longitude, dados: i.dados ?? {} }))
+  await db.transaction('rw', [db.censo, db.areas, db.camadas, db.camadaItens], async () => {
+    await db.censo.where('contractId').equals(contractId).delete()
+    await db.areas.where('contractId').equals(contractId).delete()
+    await db.camadas.where('contractId').equals(contractId).delete()
+    await db.camadaItens.where('contractId').equals(contractId).delete()
+    await db.censo.bulkPut(linhasCenso)
+    await db.areas.bulkPut(linhasAreas)
+    await db.camadas.bulkPut(linhasCamadas)
+    await db.camadaItens.bulkAdd(linhasItens)
+  })
+}
+
 /** Baixa os contratos atribuídos e a sequência de colunas de cada um. */
 export async function baixarContratos() {
   const { data, error } = await supabase.rpc('campo_meus_contratos')
   if (error) throw error
-  const lista = (data ?? []) as { id: string; nome: string; municipio: string | null; uf: string | null; epsg: number; proj4: string }[]
+  const lista = (data ?? []) as {
+    id: string; nome: string; municipio: string | null; uf: string | null; epsg: number; proj4: string
+    modo?: ContratoLocal['modo']; censo_config?: ContratoLocal['censoConfig']; meta_urbana?: number | null; meta_rural?: number | null; mapa_versao?: string | null
+  }[]
   const agora = new Date().toISOString()
+  const antes = new Map((await db.contratos.toArray()).map((c) => [c.id, c]))
   const novos: ContratoLocal[] = []
   for (const c of lista) {
     const { data: layout, error: e2 } = await supabase.rpc('contract_layout', { p_contract: c.id })
@@ -90,11 +145,35 @@ export async function baixarContratos() {
         column_id: l.column_id, chave: l.chave, rotulo: l.rotulo, sequencia: l.sequencia,
         tipo: l.tipo as ColunaCampo['tipo'], obrigatoria: l.obrigatoria, opcoes: l.opcoes ?? [],
       }))
-    novos.push({ ...c, colunas, atualizadoEm: agora })
+    const { modo, censo_config, meta_urbana, meta_rural, mapa_versao, ...base } = c
+    let mapaBaixado = antes.get(c.id)?.mapaBaixado ?? null
+    // o mapa só é baixado de novo quando o painel muda algo (censo, limites, camadas, cores)
+    if (mapa_versao && mapa_versao !== mapaBaixado) {
+      try {
+        await baixarMapa(c.id)
+        mapaBaixado = mapa_versao
+      } catch (e) {
+        console.warn('mapa não baixado', e)
+      }
+    }
+    novos.push({
+      ...base, colunas, atualizadoEm: agora,
+      modo: modo ?? 'zero', censoConfig: censo_config ?? {}, metaUrbana: meta_urbana ?? null, metaRural: meta_rural ?? null,
+      mapaVersao: mapa_versao ?? null, mapaBaixado,
+    })
   }
-  await db.transaction('rw', db.contratos, async () => {
+  const ficam = new Set(novos.map((c) => c.id))
+  const sairam = [...antes.keys()].filter((id) => !ficam.has(id))
+  await db.transaction('rw', [db.contratos, db.censo, db.areas, db.camadas, db.camadaItens], async () => {
     await db.contratos.clear()
     await db.contratos.bulkPut(novos)
+    // contrato que saiu do cadastrador: some o mapa dele do aparelho (pontos não enviados ficam)
+    for (const id of sairam) {
+      await db.censo.where('contractId').equals(id).delete()
+      await db.areas.where('contractId').equals(id).delete()
+      await db.camadas.where('contractId').equals(id).delete()
+      await db.camadaItens.where('contractId').equals(id).delete()
+    }
   })
 }
 
@@ -117,6 +196,8 @@ async function enviarPontos(fila: PontoLocal[], aoAvancar: (n: number) => void) 
         precisao_m: p.precisaoM, capturado_em: p.capturadoEm, valores,
         // momento em que o ponto foi salvo no celular → DATA_CADASTRO / HORA_CADASTRO
         cadastrado_em: p.criadoEm,
+        posicao: p.posicao ?? null,
+        censo_id: p.censoId ?? null,
       }
     })
     await db.pontos.bulkUpdate(lote.map((p) => ({ key: p.localId, changes: { status: 'enviando' as const } })))

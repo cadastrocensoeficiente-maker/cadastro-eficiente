@@ -24,6 +24,17 @@ export default function Contratos({ usuario, irPara }: { usuario: Usuario; irPar
     return m
   }, [usuario.id])
 
+  // Censo anterior no aparelho: quantos despachados para mim e quantos já editados
+  const censo = useLiveQuery(async () => {
+    const m: Record<string, { total: number; feitos: number }> = {}
+    await db.censo.each((c) => {
+      m[c.contractId] ??= { total: 0, feitos: 0 }
+      m[c.contractId].total++
+      if (c.editado || c.editadoLocal) m[c.contractId].feitos++
+    })
+    return m
+  }, [])
+
   // Produção enviada (servidor): pontos que já saíram do celular
   const [producao, setProducao] = useState<Record<string, { hoje: number; total: number }>>(() => {
     try { return JSON.parse(localStorage.getItem('producao') ?? '{}') } catch { return {} }
@@ -98,10 +109,23 @@ export default function Contratos({ usuario, irPara }: { usuario: Usuario; irPar
                   <span><b>{producao[c.id]?.hoje ?? 0}</b> enviados hoje</span>
                   <span className="mono">{c.colunas.length} campos</span>
                 </div>
-                <div className="card-acoes">
+                {c.modo === 'censo_anterior' && (
+                  <div className="card-censo">
+                    {censo?.[c.id]?.total
+                      ? <><b>{censo[c.id].feitos}</b> de <b>{censo[c.id].total}</b> pontos do censo editados<span className="barrinha"><i style={{ width: `${(censo[c.id].feitos / censo[c.id].total) * 100}%` }} /></span></>
+                      : <span>Nenhum ponto do censo despachado para você ainda.</span>}
+                  </div>
+                )}
+                {(c.metaUrbana || c.metaRural) && (
+                  <div className="card-meta pequeno">Meta do dia: {[c.metaUrbana && `${c.metaUrbana} urbanos`, c.metaRural && `${c.metaRural} rurais`].filter(Boolean).join(' ou ')}</div>
+                )}
+                <div className="card-acoes tres">
                   <button className="btn" onClick={() => irPara({ nome: 'lista', contractId: c.id })}>No celular{k?.pendentes ? ` (${k.pendentes})` : ''}</button>
-                  <button className="btn primario" onClick={() => irPara({ nome: 'cadastro', contractId: c.id })} disabled={c.colunas.length === 0}>
-                    + Cadastrar ponto
+                  <button className={c.modo === 'censo_anterior' ? 'btn primario' : 'btn'} onClick={() => irPara({ nome: 'mapa', contractId: c.id })} disabled={c.colunas.length === 0}>
+                    🗺 Mapa
+                  </button>
+                  <button className={c.modo === 'censo_anterior' ? 'btn' : 'btn primario'} onClick={() => irPara({ nome: 'cadastro', contractId: c.id })} disabled={c.colunas.length === 0}>
+                    + Ponto novo
                   </button>
                 </div>
                 {c.colunas.length === 0 && <p className="nota">Contrato ainda sem colunas configuradas no painel.</p>}

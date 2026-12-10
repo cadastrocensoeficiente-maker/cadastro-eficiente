@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { createPoint, deletePoint, getContract, getLayout, getPoint, updatePoint } from '../lib/api'
 import { msgErro } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import { juntarLista, separarLista, type Contract, type LayoutItem, type PointRow, type Valor } from '../lib/types'
+import { juntarLista, separarLista, type Contract, type LayoutItem, type PointRow, type Posicao, type Valor } from '../lib/types'
 import { fmtGraus } from '../components/TabelaPontos'
 import Icone from '../components/Icone'
 
@@ -23,6 +23,7 @@ export default function PontoForm() {
   const [layout, setLayout] = useState<LayoutItem[]>([])
   const [ponto, setPonto] = useState<PointRow | null>(null)
   const [valores, setValores] = useState<Record<string, Valor>>({})
+  const [posicao, setPosicao] = useState<Posicao | null>(null)
   const [local, setLocal] = useState<Local | null>(null)
   const [capturando, setCapturando] = useState(false)
   const [erro, setErro] = useState('')
@@ -38,6 +39,7 @@ export default function PontoForm() {
           const p = await getPoint(pointId)
           setPonto(p)
           setValores(p.valores ?? {})
+          setPosicao(p.POSICAO ?? null)
           if (p.latitude !== null && p.longitude !== null) {
             setLocal({ latitude: p.latitude, longitude: p.longitude, precisao_m: p.precisao_m, capturado_em: p.capturado_em ?? p.created_at })
           }
@@ -98,6 +100,7 @@ export default function PontoForm() {
         precisao_m: local?.precisao_m ?? null,
         capturado_em: local?.capturado_em ?? null,
         valores,
+        posicao,
       }
       let id = pointId
       if (novo) id = (await createPoint(contractId!, dados)).id
@@ -107,6 +110,7 @@ export default function PontoForm() {
       else if (depois === 'novo') {
         setValores({})
         setLocal(null)
+        setPosicao(null)
         navigate(`/contratos/${contractId}/pontos/novo`, { replace: true })
         window.scrollTo(0, 0)
       } else navigate(`/contratos/${contractId}`)
@@ -154,6 +158,18 @@ export default function PontoForm() {
             onChange={(v) => setValores({ ...valores, [c.column_id!]: v })}
           />
         ))}
+
+        {/* POSIÇÃO — fixa (define a meta diária: urbana ou rural) */}
+        <div className="campo-sistema campo-posicao">
+          <span className="rotulo-sistema">POSIÇÃO</span>
+          <div className="seg-posicao">
+            {(['URBANA', 'RURAL'] as const).map((op) => (
+              <button key={op} type="button" disabled={somenteLeitura} className={posicao === op ? 'ativo' : ''}
+                onClick={() => setPosicao(posicao === op ? null : op)}>{op}</button>
+            ))}
+          </div>
+          {ponto?.ID_ANTERIOR && <span className="nota">ID no censo anterior: <b className="mono">{ponto.ID_ANTERIOR}</b></span>}
+        </div>
 
         {/* LATITUDE / LONGITUDE — sistema */}
         <div className="bloco-gps">

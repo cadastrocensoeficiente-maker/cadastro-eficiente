@@ -17,6 +17,26 @@ export interface Contract {
   id_digitos: number
   ativo: boolean
   created_at: string
+  /** 'zero' = cadastro do zero; 'censo_anterior' = baseado no censo anterior */
+  modo: ModoContrato
+  censo_config: CensoConfig
+  meta_urbana: number | null
+  meta_rural: number | null
+}
+
+export type ModoContrato = 'zero' | 'censo_anterior'
+export type Posicao = 'URBANA' | 'RURAL'
+
+/**
+ * Configuração do censo anterior do contrato.
+ * mapeamento: destino do sistema (column_id, 'LATITUDE', 'LONGITUDE', 'TMX', 'TMY', 'REF_ID') -> coluna do censo antigo
+ * cor_coluna + cores: pinta os pontos do censo pelo valor de uma coluna (como no QGIS)
+ */
+export interface CensoConfig {
+  mapeamento?: Record<string, string>
+  cor_coluna?: string
+  cores?: Record<string, string>
+  cor_padrao?: string
 }
 
 export type ColumnType = 'texto' | 'numero' | 'inteiro' | 'data' | 'booleano' | 'lista' | 'lista_unica'
@@ -83,6 +103,9 @@ export interface PointRow {
   DATA_CADASTRO: string | null
   HORA_CADASTRO: string | null
   COLABORADOR: string | null
+  POSICAO?: Posicao | null
+  ID_ANTERIOR?: string | null
+  censo_id?: string | null
 }
 
 export interface Photo {

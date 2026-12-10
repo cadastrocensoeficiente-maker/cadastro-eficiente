@@ -29,8 +29,8 @@ export default function Login({ onEntrou }: { onEntrou: (s: Session) => Promise<
 
   return (
     <form className="login" onSubmit={entrar}>
-      <div className="logo" aria-hidden />
-      <h1>Cadastro Campo</h1>
+      <img className="logo-img" src="/logo-eficiente.png" alt="Eficiente" />
+      <h1>Eficiente Censo</h1>
       <p className="sub">Eficiente · Iluminação pública</p>
       <label>
         E-mail

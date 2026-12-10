@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import type { Contract, ContractColumn, LayoutItem, PointRow, Photo, Valor, ColumnType } from './types'
+import type { Contract, ContractColumn, LayoutItem, PointRow, Photo, Valor, ColumnType, Posicao } from './types'
 
 const unwrap = <T,>(r: { data: T | null; error: unknown }): T => {
   if (r.error) throw r.error
@@ -16,7 +16,10 @@ export async function getContract(id: string) {
 }
 
 export async function saveContract(c: Partial<Contract> & { nome: string }) {
-  const payload = { nome: c.nome, municipio: c.municipio, uf: c.uf, epsg: c.epsg, id_digitos: c.id_digitos, ativo: c.ativo }
+  const payload = {
+    nome: c.nome, municipio: c.municipio, uf: c.uf, epsg: c.epsg, id_digitos: c.id_digitos, ativo: c.ativo,
+    modo: c.modo, meta_urbana: c.meta_urbana, meta_rural: c.meta_rural,
+  }
   if (c.id) return unwrap(await supabase.from('contracts').update(payload).eq('id', c.id).select().single()) as Contract
   return unwrap(await supabase.from('contracts').insert(payload).select().single()) as Contract
 }
@@ -174,6 +177,7 @@ export interface PointInput {
   precisao_m: number | null
   capturado_em: string | null
   valores: Record<string, Valor>
+  posicao: Posicao | null
 }
 
 /** ID, TMX e TMY nunca são enviados: o banco gera/calcula. */
@@ -318,6 +322,10 @@ export interface LinhaProducao {
   colaborador_id: string | null
   colaborador: string
   origem: 'gps' | 'importacao' | 'manual_admin'
+  /** POSIÇÃO do ponto (migração 0017); null em pontos antigos */
+  posicao?: 'URBANA' | 'RURAL' | null
+  /** ponto vindo do censo anterior (editado em campo) */
+  do_censo?: boolean
   pontos: number
   com_foto: number
   fotos: number
@@ -329,8 +337,14 @@ export interface LinhaProducao {
 export async function dashboardProducao() {
   const todas: LinhaProducao[] = []
   const size = 1000
+  // v2 (0017) separa urbana/rural e censo anterior; se ainda não existir no banco, usa a v1.
+  let fn = 'dashboard_producao_v2'
   for (let from = 0; ; from += size) {
-    const r = await supabase.rpc('dashboard_producao').range(from, from + size - 1)
+    let r = await supabase.rpc(fn).range(from, from + size - 1)
+    if (r.error && from === 0 && fn.endsWith('_v2') && /dashboard_producao_v2|PGRST202/.test(JSON.stringify(r.error))) {
+      fn = 'dashboard_producao'
+      r = await supabase.rpc(fn).range(from, from + size - 1)
+    }
     if (r.error) throw r.error
     const linhas = (r.data ?? []) as LinhaProducao[]
     todas.push(...linhas)
