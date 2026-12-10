@@ -672,3 +672,5 @@ label.check input { width: 18px; min-height: 18px; }
 .mapa-toggles label, .opcao-modo { flex-direction: row; }
 .mapa-toggles input, .opcao-modo input, .mapa-wizard label.check input { width: 18px; min-height: 18px; height: 18px; flex: none; margin: 0; }
 .opcao-modo { color: var(--tinta); font-size: .9rem; }
+.ok-txt { color: var(--ok); }
+.mapa-legenda i.geral { border-radius: 0; height: 0; width: 16px; border: 0; border-top: 3px dashed #facc15; }

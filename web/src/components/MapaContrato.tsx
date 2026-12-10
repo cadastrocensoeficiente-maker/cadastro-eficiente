@@ -17,6 +17,7 @@ import {
   type Area, type Camada, type ItemCamada, type LinhaCenso, type Membro, type PontoCadastradoMapa, type PontoCensoMapa,
   type ResumoCenso, type TipoCamada,
 } from '../lib/mapa'
+import { acharMunicipio, aplicarLimiteIbge, limiteDoContrato, salvarLimite, type LimiteContrato } from '../lib/ibge'
 
 const ESRI_SAT = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
 const OSM = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
@@ -44,7 +45,9 @@ export default function MapaContrato({ contrato, layout, onContratoMudou }: {
   const { isAdmin } = useAuth()
   const divMapa = useRef<HTMLDivElement>(null)
   const mapa = useRef<L.Map | null>(null)
-  const grupos = useRef<{ censo: L.LayerGroup; cad: L.LayerGroup; camadas: L.LayerGroup; areas: L.FeatureGroup } | null>(null)
+  const grupos = useRef<{ censo: L.LayerGroup; cad: L.LayerGroup; camadas: L.LayerGroup; areas: L.FeatureGroup; geral: L.LayerGroup } | null>(null)
+  /** o que o próximo desenho vira: limite de cadastrador ou limite geral do contrato */
+  const alvoDesenho = useRef<'area' | 'geral'>('area')
   const enquadrado = useRef(false)
 
   const [censo, setCenso] = useState<PontoCensoMapa[]>([])
@@ -59,7 +62,9 @@ export default function MapaContrato({ contrato, layout, onContratoMudou }: {
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
   const [aviso, setAviso] = useState('')
-  const [ver, setVer] = useState({ censo: true, cad: true, camadas: true, areas: true })
+  const [ver, setVer] = useState({ censo: true, cad: true, camadas: true, areas: true, geral: true })
+  const [limite, setLimite] = useState<LimiteContrato | null>(null)
+  const [ocupadoLimite, setOcupadoLimite] = useState('')
 
   const cfg: CensoConfig = contrato.censo_config ?? {}
   const comCenso = contrato.modo === 'censo_anterior'
@@ -69,7 +74,7 @@ export default function MapaContrato({ contrato, layout, onContratoMudou }: {
   const recarregar = useCallback(async () => {
     setErro('')
     try {
-      const [c, p, cam, it, ar, eq, rs] = await Promise.all([
+      const [c, p, cam, it, ar, eq, rs, lim] = await Promise.all([
         comCenso ? mapaCenso(contrato.id) : Promise.resolve([]),
         pontosCadastrados(contrato.id),
         listarCamadas(contrato.id),
@@ -77,8 +82,9 @@ export default function MapaContrato({ contrato, layout, onContratoMudou }: {
         listarAreas(contrato.id),
         isAdmin ? equipe(contrato.id) : Promise.resolve([]),
         comCenso && isAdmin ? resumoCenso(contrato.id) : Promise.resolve(null),
+        limiteDoContrato(contrato.id),
       ])
-      setCenso(c); setCadastrados(p); setCamadas(cam); setItens(it); setAreas(ar); setMembros(eq); setResumo(rs)
+      setCenso(c); setCadastrados(p); setCamadas(cam); setItens(it); setAreas(ar); setMembros(eq); setResumo(rs); setLimite(lim)
     } catch (e) {
       setErro(msgErro(e))
     } finally {
@@ -96,12 +102,18 @@ export default function MapaContrato({ contrato, layout, onContratoMudou }: {
     const ruas = L.tileLayer(OSM, { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap' })
     L.control.layers({ Satélite: sat, Ruas: ruas }, undefined, { position: 'topright' }).addTo(m)
     L.control.scale({ imperial: false }).addTo(m)
-    grupos.current = { censo: L.layerGroup().addTo(m), cad: L.layerGroup().addTo(m), camadas: L.layerGroup().addTo(m), areas: L.featureGroup().addTo(m) }
+    grupos.current = { geral: L.layerGroup().addTo(m), censo: L.layerGroup().addTo(m), cad: L.layerGroup().addTo(m), camadas: L.layerGroup().addTo(m), areas: L.featureGroup().addTo(m) }
     m.pm.setLang('pt_br')
     m.on('pm:create', (e) => {
       const layer = (e as unknown as { layer: L.Polygon }).layer
-      setDesenho(layer.toGeoJSON().geometry)
+      const geo = layer.toGeoJSON().geometry
       layer.remove()
+      if (alvoDesenho.current === 'geral') {
+        alvoDesenho.current = 'area'
+        setLimiteGeral(geo, 'Desenhado no painel')
+        return
+      }
+      setDesenho(geo)
       setPainel('area')
     })
     mapa.current = m
@@ -178,6 +190,17 @@ export default function MapaContrato({ contrato, layout, onContratoMudou }: {
     }
   }, [areas, ver.areas])
 
+  // limite geral do contrato (município)
+  useEffect(() => {
+    const g = grupos.current
+    if (!g) return
+    g.geral.clearLayers()
+    if (!ver.geral || !limite) return
+    L.geoJSON(limite.geojson as GeoJSON.GeoJsonObject, {
+      style: { color: '#facc15', weight: 3, dashArray: '8 6', fillOpacity: 0, interactive: false }, pmIgnore: true,
+    } as L.GeoJSONOptions).addTo(g.geral)
+  }, [limite, ver.geral])
+
   // enquadra tudo na primeira carga
   useEffect(() => {
     const m = mapa.current
@@ -190,11 +213,62 @@ export default function MapaContrato({ contrato, layout, onContratoMudou }: {
     if (pts.length) {
       m.fitBounds(L.latLngBounds(pts), { padding: [30, 30], maxZoom: 17 })
       enquadrado.current = true
+    } else if (limite) {
+      m.fitBounds(L.geoJSON(limite.geojson as GeoJSON.GeoJsonObject).getBounds(), { padding: [20, 20] })
+      enquadrado.current = true
     }
-  }, [carregando, censo, cadastrados, itens])
+  }, [carregando, censo, cadastrados, itens, limite])
 
-  function desenhar(forma: 'Polygon' | 'Rectangle') {
-    setAviso('')
+  async function setLimiteGeral(geo: GeoJSON.Geometry, fonte: string) {
+    setOcupadoLimite('Salvando limite…')
+    setErro('')
+    try {
+      await salvarLimite(contrato.id, geo, fonte)
+      setLimite(await limiteDoContrato(contrato.id))
+      setAviso('Limite geral salvo. Ele aparece no mapa do app na próxima atualização (automática com internet).')
+    } catch (e) {
+      setErro(msgErro(e))
+    } finally {
+      setOcupadoLimite('')
+    }
+  }
+
+  async function atualizarDoIbge() {
+    setErro('')
+    setOcupadoLimite('Buscando o limite no IBGE…')
+    try {
+      let codigo = contrato.municipio_ibge ?? null
+      if (!codigo && contrato.municipio && contrato.uf) codigo = (await acharMunicipio(contrato.municipio, contrato.uf))?.id ?? null
+      if (!codigo) throw new Error(`Não achei "${contrato.municipio ?? ''}/${contrato.uf ?? ''}" na lista do IBGE. Corrija o município em "Dados do contrato".`)
+      const r = await aplicarLimiteIbge(contrato.id, codigo)
+      const novo = await limiteDoContrato(contrato.id)
+      setLimite(novo)
+      onContratoMudou({ ...contrato, municipio_ibge: codigo })
+      if (novo) mapa.current?.fitBounds(L.geoJSON(novo.geojson as GeoJSON.GeoJsonObject).getBounds(), { padding: [20, 20] })
+      setAviso(`Limite atualizado: ${r.fonte}${r.area ? ` · ${r.area.toLocaleString('pt-BR')} km²` : ''}.`)
+    } catch (e) {
+      setErro(msgErro(e))
+    } finally {
+      setOcupadoLimite('')
+    }
+  }
+
+  async function removerLimite() {
+    if (!confirm('Remover o limite geral deste contrato? (limites dos cadastradores e pontos não são afetados)')) return
+    setOcupadoLimite('Removendo…')
+    try {
+      await salvarLimite(contrato.id, null, null)
+      setLimite(null)
+    } catch (e) {
+      setErro(msgErro(e))
+    } finally {
+      setOcupadoLimite('')
+    }
+  }
+
+  function desenhar(forma: 'Polygon' | 'Rectangle', alvo: 'area' | 'geral' = 'area') {
+    alvoDesenho.current = alvo
+    setAviso(alvo === 'geral' ? 'Desenhe o limite geral do contrato no mapa (clique ponto a ponto e feche no primeiro).' : '')
     mapa.current?.pm.enableDraw(forma, { snappable: false, templineStyle: { color: '#facc15' }, hintlineStyle: { color: '#facc15', dashArray: '5,5' } })
   }
 
@@ -221,8 +295,32 @@ export default function MapaContrato({ contrato, layout, onContratoMudou }: {
             {comCenso && <label><input type="checkbox" checked={ver.censo} onChange={(e) => setVer({ ...ver, censo: e.target.checked })} />Censo anterior ({contagem.total.toLocaleString('pt-BR')})</label>}
             <label><input type="checkbox" checked={ver.cad} onChange={(e) => setVer({ ...ver, cad: e.target.checked })} />Pontos cadastrados ({cadastrados.length.toLocaleString('pt-BR')})</label>
             <label><input type="checkbox" checked={ver.camadas} onChange={(e) => setVer({ ...ver, camadas: e.target.checked })} />Transformadores / medidores ({itens.length.toLocaleString('pt-BR')})</label>
-            <label><input type="checkbox" checked={ver.areas} onChange={(e) => setVer({ ...ver, areas: e.target.checked })} />Limites ({areas.length})</label>
+            <label><input type="checkbox" checked={ver.areas} onChange={(e) => setVer({ ...ver, areas: e.target.checked })} />Limites dos cadastradores ({areas.length})</label>
+            <label><input type="checkbox" checked={ver.geral} onChange={(e) => setVer({ ...ver, geral: e.target.checked })} />Limite geral do contrato</label>
           </div>
+        </section>
+
+        <section className="mapa-bloco">
+          <h3>Limite geral do contrato</h3>
+          {limite ? (
+            <p className="nota">
+              <b>{limite.fonte ?? 'Limite próprio'}</b>
+              {limite.area_km2 ? ` · ${limite.area_km2.toLocaleString('pt-BR')} km²` : ''}
+              {' · atualizado em '}{new Date(limite.atualizado_em).toLocaleDateString('pt-BR')}
+            </p>
+          ) : (
+            <p className="nota">{contrato.municipio ? `Sem limite carregado para ${contrato.municipio}/${contrato.uf}.` : 'Informe o município em "Dados do contrato" para buscar o limite oficial.'}</p>
+          )}
+          {isAdmin && (
+            <div className="linha-botoes">
+              <button className="btn primario" disabled={!!ocupadoLimite || !contrato.municipio} onClick={atualizarDoIbge}>
+                {limite?.fonte?.startsWith('IBGE') ? '⟳ Atualizar do IBGE' : 'Buscar limite no IBGE'}
+              </button>
+              <button className="btn" disabled={!!ocupadoLimite} onClick={() => desenhar('Polygon', 'geral')}>✎ Desenhar à mão</button>
+              {limite && <button className="btn perigo" disabled={!!ocupadoLimite} onClick={removerLimite}>Remover</button>}
+            </div>
+          )}
+          {ocupadoLimite && <p className="nota">{ocupadoLimite}</p>}
         </section>
 
         {comCenso && (
@@ -320,6 +418,7 @@ function Legenda({ cfg, comCenso, camadas }: { cfg: CensoConfig; comCenso: boole
           {comCenso && <li><i style={{ background: COR_EDITADO }} />já editado em campo</li>}
           {comCenso && <li><i className="vazado" />borda branca = não despachado</li>}
           <li><i className="cad" />ponto cadastrado</li>
+          <li><i className="geral" />limite geral (município)</li>
           {camadas.map((c) => (
             <li key={c.id}><span className="leg-icone" dangerouslySetInnerHTML={{ __html: (iconeCamada(c.tipo, c.cor).options.html as string) }} />{c.nome}</li>
           ))}

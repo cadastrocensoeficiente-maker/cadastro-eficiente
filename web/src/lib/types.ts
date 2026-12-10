@@ -22,6 +22,8 @@ export interface Contract {
   censo_config: CensoConfig
   meta_urbana: number | null
   meta_rural: number | null
+  /** código IBGE (7 dígitos) do município do contrato */
+  municipio_ibge?: string | null
 }
 
 export type ModoContrato = 'zero' | 'censo_anterior'
