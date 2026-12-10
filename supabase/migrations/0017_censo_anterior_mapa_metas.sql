@@ -43,6 +43,7 @@ alter table public.contracts add column if not exists mapa_atualizado_em timesta
 create or replace function private.contracts_mapa_versao()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   if new.censo_config is distinct from old.censo_config or new.modo is distinct from old.modo then
