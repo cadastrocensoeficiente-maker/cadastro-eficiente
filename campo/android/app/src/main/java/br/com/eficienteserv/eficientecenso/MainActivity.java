@@ -1,4 +1,4 @@
-package br.com.eficienteserv.cadastrocampo;
+package br.com.eficienteserv.eficientecenso;
 
 import com.getcapacitor.BridgeActivity;
 

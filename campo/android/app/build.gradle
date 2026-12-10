@@ -1,10 +1,10 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace = "br.com.eficienteserv.cadastrocampo"
+    namespace = "br.com.eficienteserv.eficientecenso"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "br.com.eficienteserv.cadastrocampo"
+        applicationId "br.com.eficienteserv.eficientecenso"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode((project.findProperty("versionCode") ?: "1") as Integer)
