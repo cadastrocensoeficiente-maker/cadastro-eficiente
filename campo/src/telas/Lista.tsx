@@ -65,6 +65,7 @@ export default function Lista({ usuario, contractId, irPara }: { usuario: Usuari
                       {f ? ` · 📷 ${f.total}${f.pend ? ` (${f.pend} a enviar)` : ''}` : ''}
                     </small>
                   </span>
+                  {p.censoId && <span className="chip censo">censo</span>}
                   <span className={`chip ${p.status}`}>{ROTULO[p.status]}</span>
                 </button>
                 {p.status === 'erro' && (

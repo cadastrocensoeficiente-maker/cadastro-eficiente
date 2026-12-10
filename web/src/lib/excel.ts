@@ -63,6 +63,10 @@ export async function exportarXlsx(nomeContrato: string, layout: LayoutItem[], p
           return p.HORA_CADASTRO
         case 'COLABORADOR':
           return p.COLABORADOR
+        case 'POSICAO':
+          return p.POSICAO ?? null
+        case 'ID_ANTERIOR':
+          return p.ID_ANTERIOR ?? null
         case 'LINK_FOTOS':
           return { text: p.total_fotos > 0 ? `📷 Ver fotos (${p.total_fotos})` : '📷 Ver fotos', hyperlink: origem + (p.LINK_PUBLICO ?? p.LINK_FOTOS) }
         default:
@@ -142,7 +146,7 @@ export type Destino =
   | { tipo: 'tmx' }
   | { tipo: 'tmy' }
 
-export const DESTINOS_SISTEMA_IGNORADOS = ['ID', 'UUID', 'LINK_FOTOS', 'FOTOS', 'DATA_CADASTRO', 'HORA_CADASTRO', 'COLABORADOR']
+export const DESTINOS_SISTEMA_IGNORADOS = ['ID', 'UUID', 'LINK_FOTOS', 'FOTOS', 'DATA_CADASTRO', 'HORA_CADASTRO', 'COLABORADOR', 'POSICAO', 'ID_ANTERIOR']
 
 export function mapearAutomatico(cabecalhos: string[], layout: LayoutItem[]): Destino[] {
   const usados = new Set<string>()
@@ -180,4 +184,40 @@ export function montarLinhasImportacao(planilha: PlanilhaLida, destinos: Destino
     })
     return item
   })
+}
+
+/** Lê .xlsx ou .csv (separador ; ou , detectado pela primeira linha). */
+export async function lerPlanilha(arquivo: File): Promise<PlanilhaLida> {
+  if (!/\.(csv|txt)$/i.test(arquivo.name)) return lerXlsx(arquivo)
+  let texto = await arquivo.text()
+  if (texto.includes('�')) texto = new TextDecoder('windows-1252').decode(await arquivo.arrayBuffer())
+  texto = texto.replace(/^﻿/, '')
+  const primeira = texto.split(/\r?\n/, 1)[0] ?? ''
+  const sep = (primeira.match(/;/g)?.length ?? 0) >= (primeira.match(/,/g)?.length ?? 0) ? ';' : ','
+  const linhas: string[][] = []
+  let campo = ''
+  let linha: string[] = []
+  let aspas = false
+  for (let i = 0; i < texto.length; i++) {
+    const ch = texto[i]
+    if (aspas) {
+      if (ch === '"' && texto[i + 1] === '"') { campo += '"'; i++ }
+      else if (ch === '"') aspas = false
+      else campo += ch
+    } else if (ch === '"') aspas = true
+    else if (ch === sep) { linha.push(campo); campo = '' }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && texto[i + 1] === '\n') i++
+      linha.push(campo); linhas.push(linha); linha = []; campo = ''
+    } else campo += ch
+  }
+  if (campo !== '' || linha.length) { linha.push(campo); linhas.push(linha) }
+  const [cab = [], ...resto] = linhas
+  const cabecalhos = cab.map((h, i) => h.trim() || `COLUNA_${i + 1}`)
+  return {
+    cabecalhos,
+    linhas: resto
+      .map((l) => cabecalhos.map((_, i) => { const v = (l[i] ?? '').trim(); return v === '' ? null : v }))
+      .filter((l) => l.some((x) => x !== null)),
+  }
 }

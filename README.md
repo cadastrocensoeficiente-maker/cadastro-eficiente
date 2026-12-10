@@ -10,7 +10,8 @@ Cadastro de pontos de iluminação pública por contrato. Cada contrato tem colu
 | Configuráveis | Sequência `1, 2, 3 … N` | O administrador escolhe a ordem; o banco mantém a sequência sem buracos. |
 
 Ordem oficial em tela, exportação, importação e app de campo:
-`ID · configuráveis 1..N · LATITUDE · LONGITUDE · LINK_FOTOS`.
+`ID · configuráveis 1..N · POSICAO · LATITUDE · LONGITUDE · DATA_CADASTRO · HORA_CADASTRO · COLABORADOR · [ID_ANTERIOR] · LINK_FOTOS`
+(ID_ANTERIOR só em contratos com censo anterior).
 Essa ordem sai sempre da função `contract_layout(contract_id)`.
 
 O banco aplica a regra assim:
@@ -50,3 +51,13 @@ cp .env.example .env.local
 npm install
 npm run dev
 ```
+
+## Censo anterior, mapa, despacho e metas (migração 0017)
+
+- **Modo do contrato**: `zero` (cadastro do zero) ou `censo_anterior`, escolhido ao criar o contrato.
+- **Censo anterior** (`censo_pontos`): sobe na aba *Mapa* (.xlsx/.csv). O admin liga cada coluna do censo antigo a uma coluna do sistema (o formulário do app vem preenchido) e escolhe a coluna e as cores dos pontos (como no QGIS). É só referência: vira ponto quando o cadastrador confere e salva; o ponto novo ganha ID do sistema e guarda o ID antigo em `ID_ANTERIOR`. Editado = cinza.
+- **Camadas** (`mapa_camadas`): bases de transformadores/medidores com cor de ícone.
+- **Limites e despacho** (`mapa_areas`): o admin desenha o polígono, escolhe o cadastrador da equipe e os pontos do censo dentro dele vão para o app dele.
+- **POSIÇÃO** (`points.posicao`, URBANA/RURAL): obrigatória no app; define a meta.
+- **Metas diárias** (`contracts.meta_urbana`, `meta_rural`): proporcionais — cada urbano vale 1/meta urbana, cada rural 1/meta rural; 100% = meta do dia.
+- **App de campo** (Eficiente Censo): mapa com satélite guardado no aparelho para uso offline, foto obrigatória.

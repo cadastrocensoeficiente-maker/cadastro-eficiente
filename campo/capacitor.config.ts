@@ -4,7 +4,7 @@ import type { CapacitorConfig } from '@capacitor/cli'
 // só o envio de dados usa a internet (Supabase + /api do Vercel).
 const config: CapacitorConfig = {
   appId: 'br.com.eficienteserv.cadastrocampo',
-  appName: 'Cadastro Campo',
+  appName: 'Eficiente Censo',
   webDir: 'dist',
   android: {
     allowMixedContent: false,

@@ -24,6 +24,8 @@ export interface Leitura {
   longitude: number
   precisao: number | null
   em: string
+  /** 'censo' = localização veio do censo anterior (ainda não conferida no GPS) */
+  fonte?: 'gps' | 'censo'
 }
 
 /**

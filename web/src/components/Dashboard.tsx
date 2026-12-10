@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { dashboardProducao, type LinhaProducao } from '../lib/api'
 import { msgErro } from '../lib/supabase'
 import type { Contract } from '../lib/types'
 import Icone from './Icone'
+import DashboardMetas from './DashboardMetas'
+import { useAuth } from '../lib/auth'
+
+const DashboardMapa = lazy(() => import('./DashboardMapa'))
 import {
   br, brCurto, calcular, chaveColab, dataHora, diaSemana, hojeFortaleza, n, n1, pct, somarDias, type Filtros,
 } from '../lib/producao'
@@ -34,7 +38,10 @@ function intervalo(p: Preset, de: string, ate: string): { de: string | null; ate
 }
 
 /** Dashboard de produção: geral e filtrado por contrato, cadastrador e período. */
-export default function Dashboard({ contratos }: { contratos: Contract[] }) {
+export default function Dashboard({ contratos: contratosProp }: { contratos: Contract[] }) {
+  const { isAdmin } = useAuth()
+  const [alterados, setAlterados] = useState<Record<string, Contract>>({})
+  const contratos = useMemo(() => contratosProp.map((c) => alterados[c.id] ?? c), [contratosProp, alterados])
   const [linhas, setLinhas] = useState<LinhaProducao[] | null>(null)
   const [erro, setErro] = useState('')
   const [atualizado, setAtualizado] = useState<Date | null>(null)
@@ -170,6 +177,13 @@ export default function Dashboard({ contratos }: { contratos: Contract[] }) {
               sub={r.kpis.pontos ? `${pct(r.kpis.comFoto / r.kpis.pontos)} dos pontos com foto · ${n1(r.kpis.fotos / r.kpis.pontos)}/ponto` : ''}
             />
           </div>
+
+          <DashboardMetas linhas={linhas!} contratos={contratos} filtros={filtros} admin={isAdmin}
+            onContratoSalvo={(c) => setAlterados((a) => ({ ...a, [c.id]: c }))} />
+
+          <Suspense fallback={<div className="carregando">Carregando mapa…</div>}>
+            <DashboardMapa contrato={contrato} de={periodo.de} ate={periodo.ate} colaborador={colaborador} />
+          </Suspense>
 
           <div className="painel">
             <h3>Produção diária</h3>

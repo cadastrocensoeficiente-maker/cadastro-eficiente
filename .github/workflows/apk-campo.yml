@@ -97,7 +97,7 @@ jobs:
           fi
           gh release create "campo-v${{ github.run_number }}" cadastro-campo.apk campo-web.zip \
             --title "App de campo v1.${{ github.run_number }}" \
-            --notes "APK do Cadastro Campo. ${AVISO} O pacote campo-web.zip é baixado sozinho pelos apps já instalados (atualização sem reinstalar). Commit ${GITHUB_SHA::7}." \
+            --notes "APK do Eficiente Censo. ${AVISO} O pacote campo-web.zip é baixado sozinho pelos apps já instalados (atualização sem reinstalar). Commit ${GITHUB_SHA::7}." \
             --latest
 
       - name: Guardar APK também como artefato

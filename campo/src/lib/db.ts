@@ -16,6 +16,18 @@ export interface ColunaCampo {
   opcoes: string[]
 }
 
+export type ModoContrato = 'zero' | 'censo_anterior'
+export type Posicao = 'URBANA' | 'RURAL'
+
+/** Configuração do censo anterior (definida no painel). */
+export interface CensoConfig {
+  /** column_id (ou REF_ID/LATITUDE/...) -> nome da coluna no censo anterior */
+  mapeamento?: Record<string, string>
+  cor_coluna?: string
+  cores?: Record<string, string>
+  cor_padrao?: string
+}
+
 export interface ContratoLocal {
   id: string
   nome: string
@@ -25,7 +37,34 @@ export interface ContratoLocal {
   proj4: string
   colunas: ColunaCampo[]
   atualizadoEm: string
+  modo?: ModoContrato
+  censoConfig?: CensoConfig
+  metaUrbana?: number | null
+  metaRural?: number | null
+  /** versão do mapa no servidor e a versão já baixada neste aparelho */
+  mapaVersao?: string | null
+  mapaBaixado?: string | null
 }
+
+/** Ponto do censo anterior despachado para este cadastrador. */
+export interface CensoLocal {
+  id: string
+  contractId: string
+  refId: string | null
+  dados: Record<string, string>
+  latitude: number | null
+  longitude: number | null
+  /** já virou ponto no servidor */
+  editado: boolean
+  /** editado neste aparelho, ainda não enviado */
+  editadoLocal?: boolean
+}
+
+export interface AreaLocal { id: string; contractId: string; nome: string; cor: string; geojson: unknown }
+export interface CamadaLocal { id: string; contractId: string; tipo: 'transformador' | 'medidor' | 'outro'; nome: string; cor: string }
+export interface ItemCamadaLocal { chave?: number; contractId: string; camadaId: string; rotulo: string | null; latitude: number; longitude: number; dados: Record<string, string> }
+/** Imagem de satélite guardada para usar sem internet. */
+export interface TileLocal { chave: string; blob: Blob; em: number }
 
 export type StatusEnvio = 'pendente' | 'enviando' | 'enviado' | 'erro'
 
@@ -42,6 +81,10 @@ export interface PontoLocal {
   status: StatusEnvio
   erro?: string
   tentativas: number
+  /** URBANA ou RURAL (define a meta do dia) */
+  posicao?: Posicao | null
+  /** ponto do censo anterior que foi editado (vira ID_ANTERIOR no servidor) */
+  censoId?: string | null
   // preenchidos pelo servidor após o envio
   serverId?: string
   codigo?: string
@@ -71,8 +114,10 @@ export interface Rascunho {
   userId: string
   localId: string // id que o ponto terá ao salvar (as fotos já usam este id)
   valores: Record<string, Valor>
-  leitura: { latitude: number; longitude: number; precisao: number | null; em: string } | null
+  leitura: { latitude: number; longitude: number; precisao: number | null; em: string; fonte?: 'gps' | 'censo' } | null
   atualizadoEm: string
+  posicao?: Posicao | null
+  censoId?: string | null
 }
 
 export const db = new Dexie('cadastro-campo') as Dexie & {
@@ -80,6 +125,11 @@ export const db = new Dexie('cadastro-campo') as Dexie & {
   pontos: EntityTable<PontoLocal, 'localId'>
   fotos: EntityTable<FotoLocal, 'id'>
   rascunhos: EntityTable<Rascunho, 'chave'>
+  censo: EntityTable<CensoLocal, 'id'>
+  areas: EntityTable<AreaLocal, 'id'>
+  camadas: EntityTable<CamadaLocal, 'id'>
+  camadaItens: EntityTable<ItemCamadaLocal, 'chave'>
+  tiles: EntityTable<TileLocal, 'chave'>
 }
 
 db.version(1).stores({
@@ -93,6 +143,16 @@ db.version(2).stores({
 // Índice para contar fotos por ponto/status sem ler os arquivos (economiza memória).
 db.version(3).stores({
   fotos: 'id, localPointId, status, [localPointId+status]',
+})
+
+// Mapa: censo anterior, limites, camadas e imagens de satélite para uso offline.
+db.version(4).stores({
+  pontos: 'localId, contractId, userId, status, criadoEm, [contractId+userId], censoId',
+  censo: 'id, contractId',
+  areas: 'id, contractId',
+  camadas: 'id, contractId',
+  camadaItens: '++chave, contractId, camadaId',
+  tiles: 'chave, em',
 })
 
 /** Pede ao navegador para não apagar os dados locais em caso de pouco espaço. */

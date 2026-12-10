@@ -209,6 +209,10 @@ export default function TabelaPontos({ contrato, layout }: { contrato: Contract;
                         return <td key="HORA_CADASTRO" className="mono">{p.HORA_CADASTRO ?? '—'}</td>
                       case 'COLABORADOR':
                         return <td key="COLABORADOR">{p.COLABORADOR ?? '—'}</td>
+                      case 'POSICAO':
+                        return <td key="POSICAO">{p.POSICAO ?? '—'}</td>
+                      case 'ID_ANTERIOR':
+                        return <td key="ID_ANTERIOR" className="mono">{p.ID_ANTERIOR ?? '—'}</td>
                       case 'LINK_FOTOS':
                         return (
                           <td key="LINK_FOTOS" onClick={(e) => e.stopPropagation()}>

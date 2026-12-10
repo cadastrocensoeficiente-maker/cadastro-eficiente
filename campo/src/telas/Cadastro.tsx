@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, type ColunaCampo, type FotoLocal, type PontoLocal, type Valor } from '../lib/db'
+import { db, type CensoLocal, type ColunaCampo, type FotoLocal, type PontoLocal, type Posicao, type Valor } from '../lib/db'
+import { preencherDoCenso, valorAnterior } from '../lib/censo'
 import { capturarGPS, comprimirFoto, fmtGraus, type Leitura } from '../lib/geo'
 import { NATIVO } from '../lib/config'
 import { fotografarPara } from '../lib/camera'
@@ -9,11 +10,22 @@ import type { Tela, Usuario } from '../App'
 
 const vazio = (v: Valor | undefined) => v === undefined || v === null || v === ''
 
-export default function Cadastro({ usuario, contractId, localId, irPara }: {
-  usuario: Usuario; contractId: string; localId?: string; irPara: (t: Tela) => void
+const CHAVE_POSICAO = 'ultima-posicao'
+const ultimaPosicao = (): Posicao | null => {
+  const v = localStorage.getItem(CHAVE_POSICAO)
+  return v === 'URBANA' || v === 'RURAL' ? v : null
+}
+
+export default function Cadastro({ usuario, contractId, localId, censoId, voltarMapa, irPara }: {
+  usuario: Usuario; contractId: string; localId?: string; censoId?: string; voltarMapa?: boolean; irPara: (t: Tela) => void
 }) {
   const contrato = useLiveQuery(() => db.contratos.get(contractId).then((c) => c ?? null), [contractId])
-  const chave = localId ? `edit|${localId}` : `novo|${contractId}|${usuario.id}`
+  const chave = localId ? `edit|${localId}` : censoId ? `censo|${censoId}|${usuario.id}` : `novo|${contractId}|${usuario.id}`
+  /** ponto do censo anterior em edição (null = ponto novo) */
+  const [censo, setCenso] = useState<CensoLocal | null>(null)
+  const [posicao, setPosicao] = useState<Posicao | null>(null)
+  const [verAnterior, setVerAnterior] = useState(false)
+  const doMapa = !!(censoId || voltarMapa)
 
   // Tudo o que está na tela é gravado no aparelho (tabela "rascunhos") a cada
   // alteração; as fotos vão direto para o banco. Assim, se o Android fechar o
@@ -55,24 +67,40 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
         return
       }
       setExistente(p)
+      const idCenso = censoId ?? p?.censoId ?? r?.censoId ?? null
+      const c = idCenso ? (await db.censo.get(idCenso)) ?? null : null
+      if (!vivo) return
+      setCenso(c)
       const editavel = !p || p.status === 'pendente' || p.status === 'erro'
       if (r && editavel) {
         setAlvoId(r.localId)
         setValores(r.valores)
         setLeitura(r.leitura)
+        setPosicao(r.posicao ?? p?.posicao ?? ultimaPosicao())
         sujo.current = true
         const temFoto = (await db.fotos.where({ localPointId: r.localId }).count()) > 0
         setRecuperado(Object.values(r.valores).some((v) => !vazio(v)) || !!r.leitura || temFoto)
       } else if (p) {
         setAlvoId(p.localId)
         setValores(p.valores)
+        setPosicao(p.posicao ?? null)
         setLeitura(p.latitude !== null && p.longitude !== null
           ? { latitude: p.latitude, longitude: p.longitude, precisao: p.precisaoM, em: p.capturadoEm ?? p.criadoEm }
           : null)
+      } else if (c) {
+        // ponto do censo anterior: formulário já preenchido com o que o censo tinha
+        const ct = await db.contratos.get(contractId)
+        setAlvoId(crypto.randomUUID())
+        setValores(ct ? preencherDoCenso(c, ct.censoConfig, ct.colunas) : {})
+        setLeitura(c.latitude !== null && c.longitude !== null
+          ? { latitude: c.latitude, longitude: c.longitude, precisao: null, em: new Date().toISOString(), fonte: 'censo' }
+          : null)
+        setPosicao(ultimaPosicao())
       } else {
         setAlvoId(crypto.randomUUID())
         setValores({})
         setLeitura(null)
+        setPosicao(ultimaPosicao())
       }
       setCarregado(true)
     })()
@@ -87,11 +115,11 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
   async function gravarRascunho(v = valores, l = leitura) {
     if (!carregado || !alvoId || somenteLeitura) return
     sujo.current = true
-    await db.rascunhos.put({ chave, contractId, userId: usuario.id, localId: alvoId, valores: v, leitura: l, atualizadoEm: new Date().toISOString() })
+    await db.rascunhos.put({ chave, contractId, userId: usuario.id, localId: alvoId, valores: v, leitura: l, posicao, censoId: censo?.id ?? null, atualizadoEm: new Date().toISOString() })
   }
   useEffect(() => {
     if (sujo.current) gravarRascunho().catch(() => {})
-  }, [valores, leitura])
+  }, [valores, leitura, posicao])
 
   useEffect(() => () => pararGps.current?.(), [])
 
@@ -100,11 +128,11 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
     setCapturando(true)
     sujo.current = true
     pararGps.current = capturarGPS(
-      (l) => setLeitura(l),
+      (l) => setLeitura({ ...l, fonte: 'gps' }),
       (l, e) => {
         setCapturando(false)
         pararGps.current = null
-        if (l) setLeitura(l)
+        if (l) setLeitura({ ...l, fonte: 'gps' })
         if (e && !l) setErro(e)
       },
     )
@@ -155,6 +183,7 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
       if (!vazio(v) && c.tipo === 'numero' && !/^-?\d+([.,]\d+)?$/.test(String(v).trim())) falta.add(c.column_id)
       if (!vazio(v) && c.tipo === 'inteiro' && !/^-?\d+$/.test(String(v).trim())) falta.add(c.column_id)
     }
+    if (!posicao) falta.add('POSICAO')
     setFaltando(falta)
     return falta
   }
@@ -167,6 +196,8 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
     setFaltando(new Set())
     setRecuperado(false)
     setErro('')
+    setCenso(null)
+    setPosicao(ultimaPosicao())
   }
 
   async function descartarRascunho() {
@@ -176,7 +207,8 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
       await db.fotos.where('localPointId').equals(alvoId).and((f) => f.status === 'rascunho').delete()
       await db.rascunhos.delete(chave)
     })
-    if (existente) irPara({ nome: 'lista', contractId })
+    if (existente) irPara(doMapa ? { nome: 'mapa', contractId } : { nome: 'lista', contractId })
+    else if (censo) irPara({ nome: 'mapa', contractId })
     else limparFormulario()
   }
 
@@ -184,7 +216,11 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
     if (!contrato) return
     const falta = validar(contrato.colunas)
     if (falta.size) {
-      setErro(`Verifique: ${contrato.colunas.filter((c) => falta.has(c.column_id)).map((c) => c.rotulo).join(', ')}`)
+      setErro(`Verifique: ${[...(falta.has('POSICAO') ? ['POSIÇÃO (urbana ou rural)'] : []), ...contrato.colunas.filter((c) => falta.has(c.column_id)).map((c) => c.rotulo)].join(', ')}`)
+      return
+    }
+    if (!fotos?.length) {
+      setErro('Tire pelo menos uma foto do ponto antes de salvar (foto obrigatória).')
       return
     }
     if (!leitura && !confirm('Salvar sem localização? LATITUDE e LONGITUDE ficarão vazias.')) return
@@ -194,11 +230,13 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
     try {
       const id = alvoId
       const agora = new Date().toISOString()
-      await db.transaction('rw', db.pontos, db.fotos, db.rascunhos, async () => {
+      await db.transaction('rw', [db.pontos, db.fotos, db.rascunhos, db.censo], async () => {
         const dados = {
           valores, latitude: leitura?.latitude ?? null, longitude: leitura?.longitude ?? null,
           precisaoM: leitura?.precisao ?? null, capturadoEm: leitura?.em ?? null,
+          posicao, censoId: censo?.id ?? existente?.censoId ?? null,
         }
+        if (dados.censoId) await db.censo.update(dados.censoId, { editadoLocal: true })
         if (existente) {
           await db.pontos.update(id, { ...dados, status: 'pendente', erro: undefined })
         } else {
@@ -208,8 +246,9 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
         await db.rascunhos.delete(chave)
       })
       sujo.current = false
+      if (posicao) localStorage.setItem(CHAVE_POSICAO, posicao)
       if (existente) {
-        irPara({ nome: 'lista', contractId })
+        irPara(doMapa ? { nome: 'mapa', contractId } : { nome: 'lista', contractId })
       } else {
         // pronto para o próximo ponto
         // Não mexe na tela agora (evita o "pulo"): mostra a pergunta por cima.
@@ -233,12 +272,14 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
   async function descartarPendente() {
     if (!existente || existente.status === 'enviado') return
     if (!confirm('Descartar este ponto? Ele ainda não foi enviado e será apagado deste aparelho.')) return
-    await db.transaction('rw', db.pontos, db.fotos, db.rascunhos, async () => {
+    await db.transaction('rw', [db.pontos, db.fotos, db.rascunhos, db.censo], async () => {
       await db.fotos.where('localPointId').equals(existente.localId).delete()
       await db.pontos.delete(existente.localId)
       await db.rascunhos.delete(chave)
+      // o ponto do censo volta a ficar "a editar" no mapa
+      if (existente.censoId) await db.censo.update(existente.censoId, { editadoLocal: false })
     })
-    irPara({ nome: 'lista', contractId })
+    irPara(doMapa ? { nome: 'mapa', contractId } : { nome: 'lista', contractId })
   }
 
   async function voltar() {
@@ -248,7 +289,7 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
       await db.rascunhos.delete(chave)
     }
     // cadastro novo: o que foi preenchido fica guardado e reaparece ao voltar
-    irPara(localId ? { nome: 'lista', contractId } : { nome: 'contratos' })
+    irPara(doMapa ? { nome: 'mapa', contractId } : localId ? { nome: 'lista', contractId } : { nome: 'contratos' })
   }
 
   if (contrato === null) {
@@ -271,9 +312,18 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
             <div className="dialogo-ok">✓</div>
             <h3 id="dlg-salvo">Ponto salvo no celular</h3>
             <p>{fotos?.length ? `${fotos.length} foto(s) junto. ` : ''}Ele será enviado quando você tocar em SINCRONIZAR.</p>
-            <p className="dialogo-pergunta">Abrir novo ponto?</p>
-            <button type="button" className="btn primario grande" onClick={abrirNovoPonto} autoFocus>Sim, novo ponto</button>
-            <button type="button" className="btn" onClick={() => { setSalvo(false); irPara({ nome: 'lista', contractId }) }}>Não, ver pontos salvos</button>
+            {doMapa ? (
+              <>
+                <button type="button" className="btn primario grande" onClick={() => { setSalvo(false); irPara({ nome: 'mapa', contractId }) }} autoFocus>Voltar ao mapa</button>
+                <button type="button" className="btn" onClick={() => { abrirNovoPonto(); irPara({ nome: 'cadastro', contractId, voltarMapa: true }) }}>Cadastrar ponto novo</button>
+              </>
+            ) : (
+              <>
+                <p className="dialogo-pergunta">Abrir novo ponto?</p>
+                <button type="button" className="btn primario grande" onClick={abrirNovoPonto} autoFocus>Sim, novo ponto</button>
+                <button type="button" className="btn" onClick={() => { setSalvo(false); irPara({ nome: 'lista', contractId }) }}>Não, ver pontos salvos</button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -284,6 +334,21 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
         <div className="alerta ok recuperado">
           <span>Cadastro em andamento recuperado — continue de onde parou.</span>
           <button type="button" className="btn" onClick={descartarRascunho}>Limpar formulário</button>
+        </div>
+      )}
+
+      {censo && (
+        <div className="censo-anterior">
+          <div className="censo-topo">
+            <span><b>Ponto do censo anterior</b>{censo.refId ? <> · ID anterior <span className="mono forte">{censo.refId}</span></> : null}</span>
+            <button type="button" className="btn mini-btn" onClick={() => setVerAnterior(!verAnterior)}>{verAnterior ? 'Ocultar' : 'Ver dados antigos'}</button>
+          </div>
+          <p className="pequeno">O formulário veio preenchido com o censo anterior. Confira cada campo no local e corrija o que mudou.</p>
+          {verAnterior && (
+            <dl className="censo-dados">
+              {Object.entries(censo.dados).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+            </dl>
+          )}
         </div>
       )}
 
@@ -301,10 +366,26 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
         <span className="mono">{existente ? new Date(existente.criadoEm).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'gravadas ao salvar'}</span>
       </div>
 
+      {/* POSIÇÃO — fixa: define a meta do dia (urbana ou rural) */}
+      <div className={`campo ${faltando.has('POSICAO') ? 'invalido' : ''}`}>
+        <span className="campo-rot">POSIÇÃO<em>*</em></span>
+        <div className="seg">
+          {(['URBANA', 'RURAL'] as const).map((op) => (
+            <button key={op} type="button" disabled={somenteLeitura} className={posicao === op ? 'ativo' : ''}
+              onClick={() => {
+                sujo.current = true
+                setPosicao(op)
+                if (faltando.has('POSICAO')) setFaltando((f) => { const n = new Set(f); n.delete('POSICAO'); return n })
+              }}>{op}</button>
+          ))}
+        </div>
+      </div>
+
       {/* Colunas configuráveis na sequência 1..N */}
       {contrato.colunas.map((c) => (
         <Campo
           key={c.column_id}
+          anterior={censo ? valorAnterior(censo, contrato.censoConfig, c) : null}
           col={c}
           valor={valores[c.column_id]}
           invalido={faltando.has(c.column_id)}
@@ -327,7 +408,10 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
           <div><small>LATITUDE</small><span className="mono">{fmtGraus(leitura?.latitude)}</span></div>
           <div><small>LONGITUDE</small><span className="mono">{fmtGraus(leitura?.longitude)}</span></div>
         </div>
-        {leitura && (
+        {leitura?.fonte === 'censo' && (
+          <p className="precisao ruim">Localização do censo anterior — confira no local. Se estiver errada, toque em ATUALIZAR LOCALIZAÇÃO.</p>
+        )}
+        {leitura && leitura.fonte !== 'censo' && (
           <p className={`precisao ${precisaoRuim ? 'ruim' : 'boa'}`}>
             {capturando ? 'Melhorando sinal… ' : ''}Precisão ±{leitura.precisao?.toFixed(1) ?? '?'} m
             {precisaoRuim && !capturando ? ' — fraca, tente capturar de novo em local aberto' : ''}
@@ -340,14 +424,14 @@ export default function Cadastro({ usuario, contractId, localId, irPara }: {
             </button>
           ) : (
             <button type="button" className="btn gps-btn" onClick={iniciarGPS}>
-              📍 {leitura ? 'CAPTURAR NOVAMENTE' : 'CAPTURAR LOCALIZAÇÃO'}
+              📍 {leitura?.fonte === 'censo' ? 'ATUALIZAR LOCALIZAÇÃO (GPS)' : leitura ? 'CAPTURAR NOVAMENTE' : 'CAPTURAR LOCALIZAÇÃO'}
             </button>
           ))}
       </section>
 
       {/* LINK_FOTOS — sistema */}
       <section className="fotos">
-        <div className="gps-topo"><span className="rot">LINK_FOTOS</span><span className="pequeno">{fotos?.length ?? 0} foto(s)</span></div>
+        <div className="gps-topo"><span className="rot">LINK_FOTOS <em className="obrig">* obrigatória</em></span><span className="pequeno">{fotos?.length ?? 0} foto(s)</span></div>
         <div className="fotos-grade">
           {fotos?.map((f) => <MiniFoto key={f.id} foto={f} onRemover={() => removerFoto(f)} />)}
           {NATIVO ? (
@@ -399,14 +483,17 @@ function MiniFoto({ foto, onRemover }: { foto: FotoLocal; onRemover: () => void 
   )
 }
 
-function Campo({ col, valor, invalido, bloqueado, onChange }: {
-  col: ColunaCampo; valor: Valor | undefined; invalido: boolean; bloqueado: boolean; onChange: (v: Valor) => void
+function Campo({ col, valor, invalido, bloqueado, anterior, onChange }: {
+  col: ColunaCampo; valor: Valor | undefined; invalido: boolean; bloqueado: boolean; anterior?: string | null; onChange: (v: Valor) => void
 }) {
+  const atual = valor === null || valor === undefined ? '' : valor === true ? 'SIM' : valor === false ? 'NÃO' : String(valor)
+  const mostrarAnterior = !!anterior && anterior.toUpperCase() !== atual.toUpperCase()
   const rot = (
     <span className="campo-rot">
       <span className="seq">{col.sequencia}</span>
       {col.rotulo}
       {col.obrigatoria && <em>*</em>}
+      {mostrarAnterior && <small className="anterior">antes: {anterior}</small>}
     </span>
   )
   const v = valor === null || valor === undefined ? '' : String(valor)

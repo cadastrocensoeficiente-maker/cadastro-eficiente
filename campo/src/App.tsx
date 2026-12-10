@@ -8,6 +8,7 @@ import Login from './telas/Login'
 import Contratos from './telas/Contratos'
 import Cadastro from './telas/Cadastro'
 import Lista from './telas/Lista'
+import Mapa from './telas/Mapa'
 import BarraStatus from './telas/BarraStatus'
 
 export interface Usuario {
@@ -19,8 +20,9 @@ export interface Usuario {
 
 export type Tela =
   | { nome: 'contratos' }
-  | { nome: 'cadastro'; contractId: string; localId?: string }
+  | { nome: 'cadastro'; contractId: string; localId?: string; censoId?: string; voltarMapa?: boolean }
   | { nome: 'lista'; contractId: string }
+  | { nome: 'mapa'; contractId: string }
 
 const CHAVE_USUARIO = 'campo-usuario'
 const CHAVE_TELA = 'campo-tela'
@@ -29,7 +31,7 @@ const CHAVE_TELA = 'campo-tela'
 function telaSalva(): Tela {
   try {
     const t = JSON.parse(localStorage.getItem(CHAVE_TELA) ?? 'null') as Tela | null
-    if (t && (t.nome === 'contratos' || ((t.nome === 'cadastro' || t.nome === 'lista') && typeof t.contractId === 'string'))) return t
+    if (t && (t.nome === 'contratos' || ((t.nome === 'cadastro' || t.nome === 'lista' || t.nome === 'mapa') && typeof t.contractId === 'string'))) return t
   } catch {
     /* ignora */
   }
@@ -92,7 +94,8 @@ export default function App() {
   // Sem tela de "voltar" do sistema: o botão voltar do celular volta para a lista de contratos.
   useEffect(() => {
     if (tela.nome !== 'contratos') history.pushState({ t: tela.nome }, '')
-    const aoVoltar = () => setTela({ nome: 'contratos' })
+    // vindo do mapa (ponto do censo ou ponto novo aberto no mapa), o voltar do celular volta ao mapa
+    const aoVoltar = () => setTela((t) => (t.nome === 'cadastro' && (t.censoId || t.voltarMapa) ? { nome: 'mapa', contractId: t.contractId } : { nome: 'contratos' }))
     window.addEventListener('popstate', aoVoltar)
     return () => window.removeEventListener('popstate', aoVoltar)
   }, [tela.nome])
@@ -147,7 +150,8 @@ export default function App() {
         </button>
       )}
       {tela.nome === 'contratos' && <Contratos usuario={usuario} irPara={setTela} />}
-      {tela.nome === 'cadastro' && <Cadastro usuario={usuario} contractId={tela.contractId} localId={tela.localId} irPara={setTela} />}
+      {tela.nome === 'cadastro' && <Cadastro usuario={usuario} contractId={tela.contractId} localId={tela.localId} censoId={tela.censoId} voltarMapa={tela.voltarMapa} irPara={setTela} />}
+      {tela.nome === 'mapa' && <Mapa usuario={usuario} contractId={tela.contractId} irPara={setTela} />}
       {tela.nome === 'lista' && <Lista usuario={usuario} contractId={tela.contractId} irPara={setTela} />}
     </div>
   )
